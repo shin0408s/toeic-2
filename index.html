@@ -1,0 +1,93 @@
+<!doctype html><html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>朝の100語</title><meta name="theme-color" content="#173f5f">
+<link rel="manifest" href="manifest.json"><link rel="apple-touch-icon" href="icon-192.png">
+<style>
+:root{--bg:#eef4f7;--card:#fff;--ink:#173f5f;--sun:#ffc43d;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#0f2538;--card:#173552;--ink:#eef4f7}}
+body{margin:0 auto;max-width:30rem;min-height:100dvh;display:flex;flex-direction:column;gap:1rem;padding:max(1rem,env(safe-area-inset-top)) 1rem 1.5rem;box-sizing:border-box;background:var(--bg);color:var(--ink);font-family:system-ui,sans-serif;text-align:center}
+progress{width:100%;accent-color:var(--sun)}
+#card{flex:1;background:var(--card);border-radius:1rem;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:1.5rem;padding:1rem}
+#word{font:700 2.6rem Georgia,serif;overflow-wrap:anywhere}#mean{font-size:1.5rem;min-height:2rem}
+button,label{font:inherit;padding:.9rem;border:2px solid var(--ink);border-radius:.6rem;background:none;color:inherit;cursor:pointer}
+.row{display:flex;gap:.8rem}.row>*{flex:1}.main{background:var(--sun);border-color:var(--sun);color:#173f5f}
+[hidden]{display:none!important}
+#choices{display:grid;gap:.6rem}#choices .right{background:#2e9e4f;border-color:#2e9e4f;color:#fff}#choices .wrong{background:#d64545;border-color:#d64545;color:#fff}button:disabled{cursor:default}
+</style></head><body>
+<div id="status"></div><progress id="bar"></progress>
+<main id="card"><div id="word"></div><button id="say">発音を聞く</button><div id="mean"></div></main>
+<div id="choices"></div>
+<button id="next" class="main" hidden>次の問題へ</button>
+<label>単語を追加（CSV: 英語,意味）<input id="file" type="file" accept=".csv,.txt" hidden></label>
+<script src="words.js"></script>
+<script>
+const $=id=>document.getElementById(id),KEY='toeic100',GOAL=100,GAP=[1,3,7,14,30];
+let s={cards:{},extra:{},day:'',queue:[],total:0};
+try{Object.assign(s,JSON.parse(localStorage.getItem(KEY)))}catch(e){}
+const dict=Object.assign(Object.fromEntries(WORDS.trim().split('\n').map(l=>l.split(','))),s.extra);
+const date=(n=0)=>{const d=new Date();d.setDate(d.getDate()+n);return d.toLocaleDateString('sv')};
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(s))}catch(e){alert('保存できませんでした')}};
+function start(){
+  if(s.day!==date()){
+    const due=Object.keys(s.cards).filter(w=>dict[w]&&s.cards[w].due<=date()).sort((a,b)=>s.cards[a].due.localeCompare(s.cards[b].due));
+    const fresh=Object.keys(dict).filter(w=>!s.cards[w]);
+    s.queue=[...due,...fresh].slice(0,GOAL);s.total=s.queue.length;s.day=date();s.missed={};save();
+  }
+  render();
+}
+let timer,ac;
+const shuffle=a=>{for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a};
+function render(){
+  clearTimeout(timer);
+  const w=s.queue[0],done=s.total-s.queue.length;
+  $('status').textContent=`今日の学習 ${done} / ${s.total}語`;
+  $('bar').max=s.total||1;$('bar').value=done;
+  $('word').textContent=w||'今日の分は完了です';
+  $('mean').textContent=w?'':'また明日の朝に。';
+  $('say').hidden=!w;$('next').hidden=true;$('choices').replaceChildren();
+  if(!w)return;
+  const others=shuffle([...new Set(Object.values(dict))].filter(m=>m!==dict[w])).slice(0,3);
+  for(const m of shuffle([dict[w],...others])){
+    const b=document.createElement('button');b.textContent=m;b.onclick=()=>answer(b,m);$('choices').append(b);
+  }
+}
+function tone(ok){
+  try{
+    ac=ac||new(window.AudioContext||window.webkitAudioContext)();ac.resume();
+    (ok?[[784,0],[1175,.1]]:[[311,0],[233,.18]]).forEach(([f,t])=>{
+      const o=ac.createOscillator(),g=ac.createGain(),at=ac.currentTime+t;
+      o.type=ok?'sine':'triangle';o.frequency.value=f;
+      g.gain.setValueAtTime(.3,at);g.gain.exponentialRampToValueAtTime(.001,at+.35);
+      o.connect(g).connect(ac.destination);o.start(at);o.stop(at+.36);
+    });
+  }catch(e){}
+}
+$('say').onclick=()=>{const u=new SpeechSynthesisUtterance(s.queue[0]);u.lang='en-US';speechSynthesis.cancel();speechSynthesis.speak(u)};
+function answer(btn,m){
+  const w=s.queue.shift(),ok=m===dict[w];
+  tone(ok);
+  for(const b of $('choices').children){b.disabled=true;if(b.textContent===dict[w])b.className='right'}
+  if(ok){
+    const box=s.missed[w]?0:Math.min((s.cards[w]?.box??-1)+1,GAP.length-1);
+    s.cards[w]={box,due:date(GAP[box])};
+    $('mean').textContent='正解！';timer=setTimeout(render,900);
+  }else{
+    btn.className='wrong';s.missed[w]=1;s.queue.splice(Math.min(5,s.queue.length),0,w);
+    $('mean').textContent='残念…';$('next').hidden=false;
+  }
+  save();
+}
+$('next').onclick=render;
+$('file').onchange=async e=>{
+  let n=0;
+  for(const l of (await e.target.files[0].text()).split(/\r?\n/)){
+    const [w,...m]=l.replace(/^\uFEFF/,'').split(',');
+    if(w.trim()&&m.join('').trim()){const k=w.trim();if(!dict[k])n++;s.extra[k]=dict[k]=m.join('、').trim()}
+  }
+  const room=GOAL-s.total,add=Object.keys(dict).filter(w=>!s.cards[w]&&!s.queue.includes(w)).slice(0,room);
+  s.queue.push(...add);s.total+=add.length;save();render();alert(n+'語を追加しました');
+};
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)start()});
+start();
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');
+</script></body></html>
