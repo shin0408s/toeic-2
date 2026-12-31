@@ -1,0 +1,105 @@
+<!doctype html><html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>朝の100語</title><meta name="theme-color" content="#173f5f">
+<link rel="manifest" href="manifest.json"><link rel="apple-touch-icon" href="icon-192.png">
+<style>
+:root{--bg:#eef4f7;--card:#fff;--ink:#173f5f;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#0f2538;--card:#173552;--ink:#eef4f7}}
+body{margin:0 auto;max-width:30rem;min-height:100dvh;display:flex;flex-direction:column;gap:1rem;padding:max(1rem,env(safe-area-inset-top)) 1rem 1.5rem;box-sizing:border-box;background:var(--bg);color:var(--ink);font-family:system-ui,sans-serif;text-align:center}
+#card{flex:1;background:var(--card);border-radius:1rem;display:flex;flex-direction:column;justify-content:center;gap:1rem;padding:1rem}
+#word{font:700 2.4rem Georgia,serif;overflow-wrap:anywhere}#word.ex{font-size:1.4rem}
+button,label{font:inherit;padding:.9rem;border:2px solid var(--ink);border-radius:.6rem;background:none;color:inherit;cursor:pointer}
+#choices{display:grid;gap:.6rem}#choices .right{background:#2e9e4f;color:#fff}#choices .wrong{background:#d64545;color:#fff}
+[hidden]{display:none!important}
+</style></head><body>
+<div id="status"></div>
+<main id="card"><div id="word"></div><button id="say">発音を聞く</button><div id="mean"></div></main>
+<div id="choices"></div>
+<button id="next" hidden>次の問題へ</button>
+<button id="home">モード選択へ</button>
+<label id="add">単語を追加（CSV: 英語,意味）<input id="file" type="file" accept=".csv,.txt" hidden></label>
+<script src="words.js"></script><script src="examples.js"></script>
+<script>
+const $=id=>document.getElementById(id),KEY='toeic100',SIZE=10,GAP=[1,3,7,14,30];
+let s={cards:{},extra:{},ex:{}};
+try{Object.assign(s,JSON.parse(localStorage.getItem(KEY)))}catch(e){}
+const dict=Object.assign(Object.fromEntries(WORDS.trim().split('\n').map(l=>l.split(','))),s.extra);
+const groups=EXAMPLES.map(g=>g.split('\n').map(l=>l.split('|'))),sent=Object.fromEntries(groups.flat());
+const date=(n=0)=>{const d=new Date();d.setDate(d.getDate()+n);return d.toLocaleDateString('sv')};
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(s))}catch(e){}};
+const shuffle=a=>{for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a};
+let mode,queue=[],total=0,score=0,missed,timer,ac;
+const cards=()=>mode==='ex'?s.ex:s.cards;
+function button(text,fn){const b=document.createElement('button');b.textContent=text;b.onclick=()=>fn(b);$('choices').append(b)}
+function clear(){clearTimeout(timer);$('choices').replaceChildren();$('mean').textContent='';$('word').className='';$('say').hidden=$('next').hidden=true}
+function home(){
+  clear();$('home').hidden=true;$('add').hidden=false;
+  $('status').textContent='勉強する形式を選んでください';$('word').textContent='朝の10問';
+  button('単語（意味を選ぶ）',()=>start('word'));button('例文（穴埋め）',()=>start('ex'));
+}
+function start(m){
+  mode=m;const c=cards(),today=date();
+  const all=shuffle(Object.keys(mode==='ex'?sent:dict));
+  const rank=w=>!c[w]?1:c[w].due<=today?0:2;
+  all.sort((a,b)=>rank(a)-rank(b)||(rank(a)===1?0:c[a].due.localeCompare(c[b].due)));
+  queue=shuffle(all.slice(0,SIZE));total=queue.length;score=0;missed=new Set();
+  $('add').hidden=true;$('home').hidden=false;render();
+}
+function render(){
+  clear();const w=queue[0];
+  if(!w){
+    $('status').textContent='結果';$('word').textContent=`${total}問中${score}問正解`;
+    $('mean').textContent=missed.size?'間違えた単語：'+[...missed].map(x=>`${x}（${dict[x]||''}）`).join('、'):'全問正解です！';
+    button('もう10問',()=>start(mode));return;
+  }
+  $('status').textContent=`${mode==='ex'?'例文':'単語'}　残り${queue.length}問`;
+  let right,pool;
+  if(mode==='ex'){
+    $('word').className='ex';$('word').textContent=sent[w];
+    right=w;pool=groups.find(g=>g.some(x=>x[0]===w)).map(x=>x[0]);
+  }else{
+    $('word').textContent=w;$('say').hidden=false;right=dict[w];pool=[...new Set(Object.values(dict))];
+  }
+  for(const t of shuffle([right,...shuffle(pool.filter(x=>x!==right)).slice(0,3)]))button(t,b=>answer(b,t,right));
+}
+function answer(btn,t,right){
+  const w=queue.shift(),ok=t===right,c=cards();$('say').hidden=true;
+  tone(ok);
+  for(const b of $('choices').children){b.disabled=true;if(b.textContent===right)b.className='right'}
+  const meaning=mode==='ex'?`${w}：${dict[w]||''}`:'';
+  if(ok){
+    const first=!missed.has(w);if(first)score++;
+    const box=first?Math.min((c[w]?.box??-1)+1,GAP.length-1):0;
+    c[w]={box,due:date(GAP[box])};
+    $('mean').textContent='正解！ '+meaning;timer=setTimeout(render,mode==='ex'?1800:900);
+  }else{
+    btn.className='wrong';missed.add(w);c[w]={box:-1,due:date()};
+    queue.splice(Math.min(3,queue.length),0,w);
+    $('mean').textContent='残念… '+meaning;$('next').hidden=false;
+  }
+  save();
+}
+function tone(ok){
+  try{
+    ac=ac||new(window.AudioContext||window.webkitAudioContext)();ac.resume();
+    (ok?[[784,0],[1175,.1]]:[[311,0],[233,.18]]).forEach(([f,d])=>{
+      const o=ac.createOscillator(),g=ac.createGain(),at=ac.currentTime+d;
+      o.type=ok?'sine':'triangle';o.frequency.value=f;
+      g.gain.setValueAtTime(.3,at);g.gain.exponentialRampToValueAtTime(.001,at+.35);
+      o.connect(g).connect(ac.destination);o.start(at);o.stop(at+.36);
+    });
+  }catch(e){}
+}
+$('next').onclick=render;$('home').onclick=home;
+$('say').onclick=()=>{const u=new SpeechSynthesisUtterance(queue[0]||'');u.lang='en-US';speechSynthesis.cancel();speechSynthesis.speak(u)};
+$('file').onchange=async e=>{
+  let n=0;
+  for(const l of (await e.target.files[0].text()).split(/\r?\n/)){
+    const [w,...m]=l.replace(/^\uFEFF/,'').split(',');
+    if(w.trim()&&m.join('').trim()){const k=w.trim();if(!dict[k])n++;s.extra[k]=dict[k]=m.join('、').trim()}
+  }
+  save();alert(n+'語を追加しました');
+};
+home();
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');
+</script></body></html>
